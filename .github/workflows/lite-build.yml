@@ -32,7 +32,9 @@ jobs:
           distribution: 'temurin'
           cache: 'gradle'
 
-      - uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licenses (SDK is preinstalled on the runner)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Slim the build config
         env:
