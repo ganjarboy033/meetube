@@ -62,6 +62,18 @@ jobs:
               # the repo's custom ART-profile task waits for mergeDexStmobileRelease, which R8 replaces: skip it for release
               sub(g, "onVariants(selector().withBuildType('release')) { variant -> registerEmbeddedArtProfile(variant) }",
                      "// release embedded ART profile disabled in lite build (incompatible with R8)")
+              # R8 rules: ignore desktop-only classes referenced by dnsjava, keep reflection/JNI-heavy code
+              rules = [
+                  "", "# --- lite build ---",
+                  "-dontwarn com.sun.jna.**", "-dontwarn javax.naming.**", "-dontwarn lombok.**",
+                  "-dontwarn org.slf4j.**", "-dontwarn java.lang.management.**", "-dontwarn org.xbill.DNS.**",
+                  "-keep class com.eclipsesource.v8.** { *; }",
+                  "-keep class com.liskovsoft.** { *; }",
+                  "-keep class com.newtube.** { *; }",
+                  "-keepclasseswithmembernames class * { native <methods>; }",
+              ]
+              with open("mobile/proguard-rules.pro", "a") as f:
+                  f.write("\n".join(rules) + "\n")
           # modules the app does not need
           s = pathlib.Path("settings.gradle")
           t = s.read_text()
