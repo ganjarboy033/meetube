@@ -57,6 +57,8 @@ jobs:
           if os.environ["MINIFY"] == "true":
               sub(g, "// shrinkResources true", "shrinkResources true")
               sub(g, "// minifyEnabled true", "minifyEnabled true")
+              # benchmark does `initWith release` but forces minifyEnabled false: it must not inherit shrinkResources
+              sub(g, "            minifyEnabled false\n", "            minifyEnabled false\n            shrinkResources false\n")
           # modules the app does not need
           s = pathlib.Path("settings.gradle")
           t = s.read_text()
