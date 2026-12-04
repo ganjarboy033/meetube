@@ -59,6 +59,9 @@ jobs:
               sub(g, "// minifyEnabled true", "minifyEnabled true")
               # benchmark does `initWith release` but forces minifyEnabled false: it must not inherit shrinkResources
               sub(g, "            minifyEnabled false\n", "            minifyEnabled false\n            shrinkResources false\n")
+              # the repo's custom ART-profile task waits for mergeDexStmobileRelease, which R8 replaces: skip it for release
+              sub(g, "onVariants(selector().withBuildType('release')) { variant -> registerEmbeddedArtProfile(variant) }",
+                     "// release embedded ART profile disabled in lite build (incompatible with R8)")
           # modules the app does not need
           s = pathlib.Path("settings.gradle")
           t = s.read_text()
