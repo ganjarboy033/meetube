@@ -1,0 +1,106 @@
+# Builds a slimmed MeeTube APK (single ABI, R8 + resource shrinking, no extra modules).
+# Put this file at .github/workflows/lite-build.yml in your fork, then run it from
+# the Actions tab (Run workflow). Clones submodules, so MediaServiceCore/SharedModules must be reachable.
+# Optional secrets for a stable signing key: SIGNING_KEY (.jks, base64), KEY_STORE_PASSWORD, ALIAS, KEY_PASSWORD.
+# Without them a throwaway key is generated (fine for testing, but updates over an older install will fail).
+name: Lite build
+
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        description: "Target ABI"
+        type: choice
+        options: [arm64-v8a, armeabi-v7a]
+        default: arm64-v8a
+      minify:
+        description: "Enable R8 + shrinkResources (turn off if the app crashes)"
+        type: boolean
+        default: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Accept Android SDK licenses (SDK is preinstalled on the runner)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Slim the build config
+        env:
+          ABI: ${{ inputs.abi }}
+          MINIFY: ${{ inputs.minify }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib
+          def sub(path, old, new):
+              p = pathlib.Path(path); s = p.read_text()
+              if old not in s:
+                  raise SystemExit(f"::error::pattern not found in {path}: {old!r}")
+              p.write_text(s.replace(old, new))
+          abi = os.environ["ABI"]
+          g = "mobile/build.gradle"
+          sub(g, "include 'armeabi-v7a', 'arm64-v8a', 'x86' //", f"include '{abi}' //")
+          # splits.abi already limits the APK to one ABI; abiFilters next to it makes AGP error out
+          sub(g, "abiFilters 'armeabi-v7a', 'arm64-v8a'\n", "// abiFilters removed (splits.abi handles ABI)\n")
+          sub(g, "universalApk = true", "universalApk = false")
+          if os.environ["MINIFY"] == "true":
+              sub(g, "// shrinkResources true", "shrinkResources true")
+              sub(g, "// minifyEnabled true", "minifyEnabled true")
+          # modules the app does not need
+          s = pathlib.Path("settings.gradle")
+          t = s.read_text()
+          t = "\n".join(l for l in t.splitlines()
+                        if "':macrobenchmark'" not in l and "':discord-addon'" not in l) + "\n"
+          s.write_text(t)
+          PY
+
+      - name: Signing key
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEY" ]; then
+            echo "$SIGNING_KEY" | base64 --decode > "$RUNNER_TEMP/release.jks"
+            SP="$KEY_STORE_PASSWORD"; KA="$ALIAS"; KP="$KEY_PASSWORD"
+          else
+            SP=lite12345; KA=lite; KP=lite12345
+            keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.jks" -storepass "$SP" \
+              -alias "$KA" -keypass "$KP" -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Lite Build"
+          fi
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$SP"
+            echo "keyAlias=$KA"
+            echo "keyPassword=$KP"
+          } > keystore.properties
+
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew :mobile:assembleStmobileRelease --stacktrace
+
+      - name: Show sizes
+        run: |
+          mkdir dist
+          cp mobile/build/outputs/renamed_apks/stmobileRelease/*.apk dist/ || \
+            find mobile/build/outputs -name '*.apk' -exec cp {} dist/ \;
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: meetube-lite-${{ inputs.abi }}
+          path: dist/*.apk
